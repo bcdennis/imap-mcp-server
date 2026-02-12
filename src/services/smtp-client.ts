@@ -33,7 +33,7 @@ export interface SendResult {
 /**
  * Create a nodemailer transporter for an account.
  */
-function createTransporter(account: AccountConfig): Transporter<SMTPTransport.SentMessageInfo> {
+export function createTransporter(account: AccountConfig): Transporter<SMTPTransport.SentMessageInfo> {
   return nodemailer.createTransport({
     host: account.smtp.host,
     port: account.smtp.port,

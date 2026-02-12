@@ -9,17 +9,25 @@ An MCP (Model Context Protocol) server that exposes IMAP/SMTP email operations a
 ## Commands
 
 ```bash
-npm run build     # tsc — compile TypeScript to dist/
-npm run dev       # tsx watch src/index.ts — live reload during development
-npm start         # node dist/index.js — run compiled server
-npm run clean     # rm -rf dist
+npm run build          # tsc — compile TypeScript to dist/
+npm run dev            # tsx watch src/index.ts — live reload during development
+npm start              # node dist/index.js — run compiled server
+npm run clean          # rm -rf dist
+npm run test           # vitest run — run all tests
+npm run test:watch     # vitest — run tests in watch mode
+npm run test:coverage  # vitest run --coverage — run tests with v8 coverage
+npm run lint           # eslint src/ — lint source files
+npm run lint:fix       # eslint src/ --fix — auto-fix lint issues
+npm run check          # tsc + eslint + vitest — full CI check
 ```
-
-No test framework or linter is configured.
 
 ## Architecture
 
-**Single entry point**: `src/index.ts` — creates the `McpServer`, registers all 16 tools, and starts the stdio transport. Each tool handler calls into the service layer and returns JSON text results.
+**Entry point**: `src/index.ts` — creates the `McpServer`, registers all 16 tools (wiring schemas to handlers), and starts the stdio transport.
+
+**Handlers** (`src/handlers.ts`): All 16 tool handler functions as named exports. Each handler calls into the service layer and returns JSON text results.
+
+**Helpers** (`src/helpers.ts`): Shared pure functions — `errorResult`, `textResult`, `truncateIfNeeded`, `requireAccount`, `formatAddress`, `formatAddresses`, `extractAttachmentInfo`.
 
 **Service layer** (`src/services/`):
 - `config.ts` — Loads email accounts from env vars at startup into an in-memory `Map<string, AccountConfig>`. Supports three env var formats: MCP-style (`MCP_EMAIL_SERVER_*`), simple (`IMAP_*`/`SMTP_*`), and JSON (`IMAP_ACCOUNTS`). Priority: MCP-style > simple > JSON (first match wins per account name).

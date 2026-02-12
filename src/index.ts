@@ -14,12 +14,9 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { writeFile } from "fs/promises";
 
-import { SERVER_NAME, SERVER_VERSION, CHARACTER_LIMIT } from "./constants.js";
-import { loadAccounts, getAccount, listAccounts as getAccounts } from "./services/config.js";
-import * as imap from "./services/imap-client.js";
-import { sendEmail as smtpSend } from "./services/smtp-client.js";
+import { SERVER_NAME, SERVER_VERSION } from "./constants.js";
+import { loadAccounts } from "./services/config.js";
 import {
   ListAccountsSchema,
   ListMailboxesSchema,
@@ -37,44 +34,23 @@ import {
   SendEmailSchema,
   DownloadAttachmentSchema,
 } from "./schemas/index.js";
-import type { AccountConfig } from "./types.js";
-
-// ─── Helpers ────────────────────────────────────────────────────
-
-function errorResult(message: string) {
-  return {
-    isError: true as const,
-    content: [{ type: "text" as const, text: message }],
-  };
-}
-
-function textResult(text: string) {
-  return {
-    content: [{ type: "text" as const, text }],
-  };
-}
-
-function truncateIfNeeded(text: string): string {
-  if (text.length > CHARACTER_LIMIT) {
-    return (
-      text.slice(0, CHARACTER_LIMIT) +
-      "\n\n... [Response truncated. Use pagination or filters to narrow results.]"
-    );
-  }
-  return text;
-}
-
-function requireAccount(name: string): AccountConfig {
-  const account = getAccount(name);
-  if (!account) {
-    throw new Error(
-      `Account '${name}' not found. Available accounts: ${getAccounts()
-        .map((a) => a.name)
-        .join(", ")}`
-    );
-  }
-  return account;
-}
+import {
+  handleListAccounts,
+  handleListMailboxes,
+  handleGetMailboxStatus,
+  handleCreateMailbox,
+  handleRenameMailbox,
+  handleDeleteMailbox,
+  handleListEmails,
+  handleGetEmail,
+  handleMoveEmails,
+  handleCopyEmails,
+  handleFlagEmails,
+  handleMarkRead,
+  handleDeleteEmails,
+  handleSendEmail,
+  handleDownloadAttachment,
+} from "./handlers.js";
 
 // ─── Server Setup ───────────────────────────────────────────────
 
@@ -104,15 +80,7 @@ Examples:
       openWorldHint: false,
     },
   },
-  async () => {
-    const accounts = getAccounts();
-    if (accounts.length === 0) {
-      return errorResult(
-        "No email accounts configured. Set MCP_EMAIL_SERVER_* or IMAP_* environment variables."
-      );
-    }
-    return textResult(JSON.stringify(accounts, null, 2));
-  }
+  handleListAccounts
 );
 
 // ─── Mailbox Tools ──────────────────────────────────────────────
@@ -140,15 +108,7 @@ Examples:
       openWorldHint: true,
     },
   },
-  async (params) => {
-    try {
-      const account = requireAccount(params.account_name);
-      const mailboxes = await imap.listMailboxes(account);
-      return textResult(JSON.stringify(mailboxes, null, 2));
-    } catch (error) {
-      return errorResult(`Error listing mailboxes: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
+  handleListMailboxes
 );
 
 server.registerTool(
@@ -171,15 +131,7 @@ Returns:
       openWorldHint: true,
     },
   },
-  async (params) => {
-    try {
-      const account = requireAccount(params.account_name);
-      const status = await imap.getMailboxStatus(account, params.mailbox);
-      return textResult(JSON.stringify(status, null, 2));
-    } catch (error) {
-      return errorResult(`Error getting mailbox status: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
+  handleGetMailboxStatus
 );
 
 server.registerTool(
@@ -206,15 +158,7 @@ Examples:
       openWorldHint: true,
     },
   },
-  async (params) => {
-    try {
-      const account = requireAccount(params.account_name);
-      await imap.createMailbox(account, params.path);
-      return textResult(`Mailbox '${params.path}' created successfully.`);
-    } catch (error) {
-      return errorResult(`Error creating mailbox: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
+  handleCreateMailbox
 );
 
 server.registerTool(
@@ -238,15 +182,7 @@ Examples:
       openWorldHint: true,
     },
   },
-  async (params) => {
-    try {
-      const account = requireAccount(params.account_name);
-      await imap.renameMailbox(account, params.old_path, params.new_path);
-      return textResult(`Mailbox renamed from '${params.old_path}' to '${params.new_path}'.`);
-    } catch (error) {
-      return errorResult(`Error renaming mailbox: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
+  handleRenameMailbox
 );
 
 server.registerTool(
@@ -268,15 +204,7 @@ WARNING: This permanently deletes the folder and all emails in it.`,
       openWorldHint: true,
     },
   },
-  async (params) => {
-    try {
-      const account = requireAccount(params.account_name);
-      await imap.deleteMailbox(account, params.path);
-      return textResult(`Mailbox '${params.path}' deleted.`);
-    } catch (error) {
-      return errorResult(`Error deleting mailbox: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
+  handleDeleteMailbox
 );
 
 // ─── Email Listing / Reading ────────────────────────────────────
@@ -315,37 +243,7 @@ Examples:
       openWorldHint: true,
     },
   },
-  async (params) => {
-    try {
-      const account = requireAccount(params.account_name);
-      const result = await imap.listEmails(account, params.mailbox, {
-        limit: params.limit,
-        offset: params.offset,
-        sort: params.sort,
-        seen: params.seen,
-        flagged: params.flagged,
-        since: params.since ? new Date(params.since) : undefined,
-        before: params.before ? new Date(params.before) : undefined,
-        from: params.from,
-        subject: params.subject,
-      });
-
-      const output = {
-        total: result.total,
-        count: result.emails.length,
-        offset: params.offset,
-        emails: result.emails,
-        hasMore: result.total > params.offset + result.emails.length,
-        ...(result.total > params.offset + result.emails.length
-          ? { nextOffset: params.offset + result.emails.length }
-          : {}),
-      };
-
-      return textResult(truncateIfNeeded(JSON.stringify(output, null, 2)));
-    } catch (error) {
-      return errorResult(`Error listing emails: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
+  handleListEmails
 );
 
 server.registerTool(
@@ -369,15 +267,7 @@ Returns:
       openWorldHint: true,
     },
   },
-  async (params) => {
-    try {
-      const account = requireAccount(params.account_name);
-      const email = await imap.getEmailContent(account, params.mailbox, params.uid);
-      return textResult(truncateIfNeeded(JSON.stringify(email, null, 2)));
-    } catch (error) {
-      return errorResult(`Error getting email: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
+  handleGetEmail
 );
 
 // ─── Email Operations ───────────────────────────────────────────
@@ -405,22 +295,7 @@ Examples:
       openWorldHint: true,
     },
   },
-  async (params) => {
-    try {
-      const account = requireAccount(params.account_name);
-      const result = await imap.moveEmails(
-        account,
-        params.source_mailbox,
-        params.uids,
-        params.destination_mailbox
-      );
-      return textResult(
-        `Moved ${result.moved} email(s) from '${params.source_mailbox}' to '${params.destination_mailbox}'.`
-      );
-    } catch (error) {
-      return errorResult(`Error moving emails: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
+  handleMoveEmails
 );
 
 server.registerTool(
@@ -442,22 +317,7 @@ Args:
       openWorldHint: true,
     },
   },
-  async (params) => {
-    try {
-      const account = requireAccount(params.account_name);
-      const result = await imap.copyEmails(
-        account,
-        params.source_mailbox,
-        params.uids,
-        params.destination_mailbox
-      );
-      return textResult(
-        `Copied ${result.copied} email(s) from '${params.source_mailbox}' to '${params.destination_mailbox}'.`
-      );
-    } catch (error) {
-      return errorResult(`Error copying emails: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
+  handleCopyEmails
 );
 
 server.registerTool(
@@ -485,23 +345,7 @@ Examples:
       openWorldHint: true,
     },
   },
-  async (params) => {
-    try {
-      const account = requireAccount(params.account_name);
-      const result = await imap.setEmailFlags(
-        account,
-        params.mailbox,
-        params.uids,
-        params.flags,
-        params.action
-      );
-      return textResult(
-        `Updated flags on ${result.updated} email(s). Action: ${params.action}, Flags: ${params.flags.join(", ")}`
-      );
-    } catch (error) {
-      return errorResult(`Error updating flags: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
+  handleFlagEmails
 );
 
 server.registerTool(
@@ -523,24 +367,7 @@ Args:
       openWorldHint: true,
     },
   },
-  async (params) => {
-    try {
-      const account = requireAccount(params.account_name);
-      const action = params.read ? "add" : "remove";
-      const result = await imap.setEmailFlags(
-        account,
-        params.mailbox,
-        params.uids,
-        ["\\Seen"],
-        action
-      );
-      return textResult(
-        `Marked ${result.updated} email(s) as ${params.read ? "read" : "unread"}.`
-      );
-    } catch (error) {
-      return errorResult(`Error marking emails: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
+  handleMarkRead
 );
 
 server.registerTool(
@@ -563,15 +390,7 @@ WARNING: This operation may be permanent depending on server configuration.`,
       openWorldHint: true,
     },
   },
-  async (params) => {
-    try {
-      const account = requireAccount(params.account_name);
-      const result = await imap.deleteEmails(account, params.mailbox, params.uids);
-      return textResult(`Deleted ${result.deleted} email(s) from '${params.mailbox}'.`);
-    } catch (error) {
-      return errorResult(`Error deleting emails: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
+  handleDeleteEmails
 );
 
 // ─── Send / Reply ───────────────────────────────────────────────
@@ -607,24 +426,7 @@ Examples:
       openWorldHint: true,
     },
   },
-  async (params) => {
-    try {
-      const account = requireAccount(params.account_name);
-      const result = await smtpSend(account, {
-        to: params.to,
-        cc: params.cc,
-        bcc: params.bcc,
-        subject: params.subject,
-        text: params.html ? undefined : params.body,
-        html: params.html ? params.body : undefined,
-        inReplyTo: params.in_reply_to,
-        references: params.references,
-      });
-      return textResult(JSON.stringify(result, null, 2));
-    } catch (error) {
-      return errorResult(`Error sending email: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
+  handleSendEmail
 );
 
 // ─── Attachment ─────────────────────────────────────────────────
@@ -652,23 +454,7 @@ Returns:
       openWorldHint: true,
     },
   },
-  async (params) => {
-    try {
-      const account = requireAccount(params.account_name);
-      const result = await imap.downloadAttachment(
-        account,
-        params.mailbox,
-        params.uid,
-        params.part_id
-      );
-      await writeFile(params.save_path, result.content);
-      return textResult(
-        `Attachment saved: ${result.filename} (${result.contentType}, ${result.content.length} bytes) -> ${params.save_path}`
-      );
-    } catch (error) {
-      return errorResult(`Error downloading attachment: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
+  handleDownloadAttachment
 );
 
 // ─── Main ───────────────────────────────────────────────────────

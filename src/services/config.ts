@@ -23,7 +23,7 @@ import type { AccountConfig } from "../types.js";
 
 const accounts: Map<string, AccountConfig> = new Map();
 
-function loadFromMcpEnv(): AccountConfig | null {
+export function loadFromMcpEnv(): AccountConfig | null {
   const name = process.env.MCP_EMAIL_SERVER_ACCOUNT_NAME;
   const fullName = process.env.MCP_EMAIL_SERVER_FULL_NAME;
   const email = process.env.MCP_EMAIL_SERVER_EMAIL_ADDRESS;
@@ -62,7 +62,7 @@ function loadFromMcpEnv(): AccountConfig | null {
   };
 }
 
-function loadFromSimpleEnv(): AccountConfig | null {
+export function loadFromSimpleEnv(): AccountConfig | null {
   const name = process.env.IMAP_ACCOUNT_NAME;
   const fullName = process.env.IMAP_FULL_NAME;
   const email = process.env.IMAP_EMAIL;
@@ -101,7 +101,7 @@ function loadFromSimpleEnv(): AccountConfig | null {
   };
 }
 
-function loadFromJson(): AccountConfig[] {
+export function loadFromJson(): AccountConfig[] {
   const json = process.env.IMAP_ACCOUNTS;
   if (!json) return [];
 

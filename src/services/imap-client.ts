@@ -4,14 +4,14 @@
  */
 
 import { ImapFlow, type ImapFlowOptions } from "imapflow";
-import { simpleParser, type ParsedMail } from "mailparser";
-import { IMAP_TIMEOUT } from "../constants.js";
+import { simpleParser } from "mailparser";
+
+import { formatAddress, formatAddresses, extractAttachmentInfo } from "../helpers.js";
 import type {
   AccountConfig,
   MailboxInfo,
   EmailMetadata,
   EmailContent,
-  AttachmentInfo,
 } from "../types.js";
 
 /**
@@ -132,24 +132,6 @@ export async function deleteMailbox(
 }
 
 /**
- * Format an address object to a display string.
- */
-function formatAddress(addr: { name?: string; address?: string }): string {
-  if (addr.name && addr.address) {
-    return `${addr.name} <${addr.address}>`;
-  }
-  return addr.address || addr.name || "";
-}
-
-/**
- * Format an array of address objects.
- */
-function formatAddresses(addrs: Array<{ name?: string; address?: string }> | undefined): string[] {
-  if (!addrs) return [];
-  return addrs.map(formatAddress);
-}
-
-/**
  * List emails in a mailbox with optional filtering and pagination.
  */
 export async function listEmails(
@@ -245,45 +227,6 @@ export async function listEmails(
 }
 
 /**
- * Extract attachment info from body structure.
- */
-function extractAttachmentInfo(bodyStructure: unknown): AttachmentInfo[] {
-  const attachments: AttachmentInfo[] = [];
-  if (!bodyStructure) return attachments;
-
-  function walk(part: Record<string, unknown>, partId: string = "1"): void {
-    if (!part) return;
-    const childNodes = part.childNodes as Record<string, unknown>[] | undefined;
-    if (childNodes && Array.isArray(childNodes)) {
-      childNodes.forEach((child, i) => walk(child, `${partId}.${i + 1}`));
-      return;
-    }
-    const disposition = part.disposition as string | undefined;
-    const type = part.type as string | undefined;
-    if (
-      disposition === "attachment" ||
-      disposition === "inline" ||
-      (type && !type.startsWith("text/") && !type.startsWith("multipart/"))
-    ) {
-      const params = part.dispositionParameters as Record<string, string> | undefined;
-      const filename =
-        params?.filename ||
-        (part.parameters as Record<string, string> | undefined)?.name ||
-        `attachment_${partId}`;
-      attachments.push({
-        filename: filename as string,
-        contentType: (type as string) || "application/octet-stream",
-        size: (part.size as number) || 0,
-        partId: (part.part as string) || partId,
-      });
-    }
-  }
-
-  walk(bodyStructure as Record<string, unknown>);
-  return attachments;
-}
-
-/**
  * Get full email content by UID.
  */
 export async function getEmailContent(
@@ -310,7 +253,7 @@ export async function getEmailContent(
       if (!msg.source) {
         throw new Error(`Could not fetch source for email UID ${uid}`);
       }
-      const parsed = await simpleParser(msg.source) as ParsedMail;
+      const parsed = await simpleParser(msg.source);
       const attachments = extractAttachmentInfo(msg.bodyStructure);
 
       return {
